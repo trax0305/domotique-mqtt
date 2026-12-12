@@ -53,7 +53,7 @@ const uint8_t LDR_PIN = 34;                    // AO du module -> GPIO 34 (ADC1)
 const float   LDR_VCC = 3.3;                   // module alimenté en 3V3
 const float   GAMMA = 0.7, RL10 = 50;          // constantes de la doc Wokwi
 const unsigned long SAMPLE_MS  = 1000;         // lecture + contrôle du seuil
-const unsigned long PUBLISH_MS = 1000;         // publication de la mesure (§4.3)
+const unsigned long PUBLISH_MS = 5000;         // publication de la mesure toutes les 5 s (§4.3)
 const float   HYSTERESIS_LUX = 10;             // sortie d'alerte à seuil + 10 (§4.4)
 
 float alertThresholdLux = 100;                 // valeur initiale (§4.5)
@@ -135,7 +135,7 @@ void publishAlert() {
   doc["thresholdLux"] = alertThresholdLux;
   doc["active"] = alertActive;
   String out; serializeJson(doc, out);
-  bool ok = mqtt.publish(T_ALERT, out, false, 0);          // pas de RETAIN (§4.4)
+  bool ok = mqtt.publish(T_ALERT, out, false, 1);          // QoS 1, pas de RETAIN (§3, §4.4)
   Serial.println("[TX] " + String(T_ALERT) + " -> " + out + (ok ? "" : "  (ÉCHEC)"));
 }
 
@@ -152,7 +152,7 @@ void publishConfigState() {
   JsonDocument doc;
   doc["alertThresholdLux"] = alertThresholdLux;
   String out; serializeJson(doc, out);
-  bool ok = mqtt.publish(T_CFG_STATE, out, true, 0);       // RETAIN (§4.6)
+  bool ok = mqtt.publish(T_CFG_STATE, out, true, 1);       // QoS 1, RETAIN (§3, §4.6)
   Serial.println("[TX] " + String(T_CFG_STATE) + " -> " + out + (ok ? "" : "  (ÉCHEC)"));
 }
 
@@ -180,7 +180,7 @@ void publishState(int i, const String& requestId) {
   String out;
   serializeJson(doc, out);
   // QoS 0 côté ESP32 : dans Wokwi, l'attente du PUBACK (QoS 1) fait tomber la connexion
-  bool ok = mqtt.publish(T_LED_STATE[i], out, true, 0);   // RETAIN, QoS 0
+  bool ok = mqtt.publish(T_LED_STATE[i], out, true, 1);   // QoS 1, RETAIN (§3, §4.2)
   Serial.println("[TX] " + String(T_LED_STATE[i]) + " -> " + out + (ok ? "" : "  (ÉCHEC)"));
 }
 
@@ -245,7 +245,7 @@ void connectMqtt() {
       Serial.println(" connecté");
       for (int i = 0; i < 2; i++) mqtt.subscribe(T_LED_SET[i], 1);
       mqtt.subscribe(T_CFG_SET, 1);
-      mqtt.publish(T_STATUS, "{\"online\":true}", true, 0);
+      mqtt.publish(T_STATUS, "{\"online\":true}", true, 1);   // QoS 1, RETAIN (§4.7)
       // À chaque (re)connexion : état réel des 2 LED, sans requestId (§4.2)
       for (int i = 0; i < 2; i++) publishState(i, "");
       publishConfigState();                    // seuil courant, retenu (§4.6)
