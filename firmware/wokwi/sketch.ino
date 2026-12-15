@@ -85,12 +85,24 @@ void pwmWrite(int led, int c, uint32_t duty) {
 #endif
 }
 
+// Correction gamma : l'œil perçoit la lumière de façon non linéaire, une LED
+// à 33 % de rapport cyclique paraît déjà assez lumineuse. Sans correction,
+// les faibles composantes « bavent » (#FF5555 paraît orange, #8267FF cyan).
+// Seul le rendu physique change : /state publie toujours la couleur demandée.
+const float LED_GAMMA = 2.2;
+
+uint32_t gammaDuty(uint8_t v, uint32_t k) {    // v : 0..255, k : 0..100 %
+  if (v == 0 || k == 0) return 0;
+  float x = (v / 255.0f) * (k / 100.0f);       // intensité voulue 0..1
+  return (uint32_t)(powf(x, LED_GAMMA) * 255.0f + 0.5f);
+}
+
 void applyLed(int i) {
   const LedState& s = leds[i];
   uint32_t k = s.on ? s.brightness : 0;        // 0..100
-  pwmWrite(i, 0, s.r * k / 100);
-  pwmWrite(i, 1, s.g * k / 100);
-  pwmWrite(i, 2, s.b * k / 100);
+  pwmWrite(i, 0, gammaDuty(s.r, k));
+  pwmWrite(i, 1, gammaDuty(s.g, k));
+  pwmWrite(i, 2, gammaDuty(s.b, k));
 }
 
 // ---------- Utilitaires couleur ----------
