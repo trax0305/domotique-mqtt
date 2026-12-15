@@ -25,11 +25,12 @@ const DEFAULTS: Record<LedId, LedState> = {
 
 type Connection = 'inactive' | 'credentials' | 'connecting' | 'subscribing' | 'connected' | 'retrying';
 export type LightMeasurement = { lux: number; alertActive: boolean; receivedAt: number };
-export type LightAlert = { active: boolean; lux: number; thresholdLux: number };
+export type LightAlert = { active: boolean; lux: number; thresholdLux: number; receivedAt: number };
 
 type LedPayload = { requestId?: string; on: boolean; color: string; brightness: number };
 type PendingById = Partial<Record<LedId, string>>;
 type SceneWaiter = { requestId: string; resolve: () => void; reject: (error: Error) => void };
+type PendingThreshold = { value: number; timer: ReturnType<typeof setTimeout> | null };
 
 type MqttContextValue = {
   connection: Connection;
@@ -43,6 +44,10 @@ type MqttContextValue = {
   measurement: LightMeasurement | null;
   lastAlert: LightAlert | null;
   thresholdLux: number | null;
+  thresholdPending: number | null;
+  thresholdError: string | null;
+  canConfigureThreshold: boolean;
+  setAlertThreshold: (lux: number) => void;
   setPower: (id: LedId, on: boolean) => void;
   setColor: (id: LedId, color: string) => void;
   adjustBrightness: (id: LedId, delta: number) => void;
@@ -90,16 +95,29 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const [measurement, setMeasurement] = useState<LightMeasurement | null>(null);
   const [lastAlert, setLastAlert] = useState<LightAlert | null>(null);
   const [thresholdLux, setThresholdLux] = useState<number | null>(null);
+  const [thresholdPending, setThresholdPending] = useState<number | null>(null);
+  const [thresholdError, setThresholdError] = useState<string | null>(null);
+  const thresholdPendingRef = useRef<PendingThreshold | null>(null);
+
+  const clearThresholdPending = useCallback((error?: string) => {
+    const pendingConfig = thresholdPendingRef.current;
+    if (pendingConfig?.timer) clearTimeout(pendingConfig.timer);
+    thresholdPendingRef.current = null;
+    setThresholdPending(null);
+    if (error) setThresholdError(error);
+  }, []);
 
   useEffect(() => {
     confirmedRef.current = {};
     setConfirmed({});
     setMeasurement(null);
     setLastAlert(null);
+    clearThresholdPending();
+    setThresholdError(null);
     setThresholdLux(null);
     deviceOnlineRef.current = null;
     setDeviceOnline(null);
-  }, [session?.identityId]);
+  }, [session?.identityId, clearThresholdPending]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
@@ -133,6 +151,9 @@ export function MqttProvider({ children }: { children: ReactNode }) {
     if (topic === `${ROOT}/status` && typeof data.online === 'boolean') {
       deviceOnlineRef.current = data.online;
       setDeviceOnline(data.online);
+      if (!data.online && thresholdPendingRef.current) {
+        clearThresholdPending('ESP32 hors ligne : seuil non confirmé. La commande a peut-être été appliquée.');
+      }
       return;
     }
     if (topic === `${ROOT}/led/1/state` || topic === `${ROOT}/led/2/state`) {
@@ -161,13 +182,20 @@ export function MqttProvider({ children }: { children: ReactNode }) {
     }
     if (topic === `${ROOT}/alertes` && typeof data.active === 'boolean' &&
         typeof data.lux === 'number' && typeof data.thresholdLux === 'number') {
-      setLastAlert({ active: data.active, lux: data.lux, thresholdLux: data.thresholdLux });
+      if (!Number.isFinite(data.lux) || data.lux < 0 || !Number.isFinite(data.thresholdLux) || data.thresholdLux < 0) return;
+      setLastAlert({ active: data.active, lux: data.lux, thresholdLux: data.thresholdLux, receivedAt: Date.now() });
       return;
     }
-    if (topic === `${ROOT}/config/state` && typeof data.alertThresholdLux === 'number') {
+    if (topic === `${ROOT}/config/state` && typeof data.alertThresholdLux === 'number' &&
+        Number.isFinite(data.alertThresholdLux) && data.alertThresholdLux >= 0) {
       setThresholdLux(data.alertThresholdLux);
+      // /config/state est la confirmation applicative, pas le PUBACK du broker.
+      if (thresholdPendingRef.current?.value === data.alertThresholdLux) {
+        clearThresholdPending();
+        setThresholdError(null);
+      }
     }
-  }, [settleSceneWaiter]);
+  }, [settleSceneWaiter, clearThresholdPending]);
 
   useEffect(() => {
     let cancelled = false;
@@ -220,6 +248,9 @@ export function MqttProvider({ children }: { children: ReactNode }) {
           deviceOnlineRef.current = null;
           setDeviceOnline(null);
           clearPending();
+          if (thresholdPendingRef.current) {
+            clearThresholdPending('MQTT déconnecté : seuil non confirmé par Wokwi.');
+          }
           setConnectionError('Connexion MQTT interrompue ; nouvelle tentative automatique.');
           retryLater();
         });
@@ -265,9 +296,50 @@ export function MqttProvider({ children }: { children: ReactNode }) {
       clientRef.current = null;
       deviceOnlineRef.current = null;
       clearPending();
+      clearThresholdPending();
       setDeviceOnline(null);
     };
-  }, [session?.identityId, appActive, retryCount, getIdToken, processMessage, clearPending]);
+  }, [session?.identityId, appActive, retryCount, getIdToken, processMessage, clearPending, clearThresholdPending]);
+
+  const setAlertThreshold = useCallback((lux: number) => {
+    if (!Number.isFinite(lux) || lux < 0) {
+      setThresholdError('Saisir un seuil numérique supérieur ou égal à 0 lux.');
+      return;
+    }
+    const client = clientRef.current;
+    if (!client?.connected || deviceOnlineRef.current !== true || thresholdLux === null) {
+      setThresholdError('Seuil indisponible : attendre MQTT, Wokwi et le seuil confirmé /config/state.');
+      return;
+    }
+    if (thresholdPendingRef.current) {
+      setThresholdError('Attendre la confirmation du changement de seuil précédent.');
+      return;
+    }
+    if (lux === thresholdLux) {
+      setThresholdError(null);
+      return;
+    }
+    const pendingConfig: PendingThreshold = { value: lux, timer: null };
+    thresholdPendingRef.current = pendingConfig;
+    setThresholdPending(lux);
+    setThresholdError(null);
+    pendingConfig.timer = setTimeout(() => {
+      if (thresholdPendingRef.current !== pendingConfig) return;
+      clearThresholdPending('Seuil non confirmé par /config/state sous 10 secondes. Vérifier la valeur affichée sur Wokwi avant de réessayer.');
+    }, 10000);
+    try {
+      client.publish(`${ROOT}/config/set`, JSON.stringify({ alertThresholdLux: lux }),
+        { qos: 1, retain: false }, (error) => {
+          if (error && thresholdPendingRef.current === pendingConfig) {
+            clearThresholdPending('Échec de publication MQTT du seuil.');
+          }
+        });
+    } catch {
+      if (thresholdPendingRef.current === pendingConfig) {
+        clearThresholdPending('Impossible de publier le nouveau seuil.');
+      }
+    }
+  }, [thresholdLux, clearThresholdPending]);
 
   const send = useCallback((id: LedId, changes: Partial<LedPayload>): string | null => {
     const client = clientRef.current;
@@ -373,12 +445,15 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const knownLedIds = useMemo(() => ({ 1: !!confirmed[1], 2: !!confirmed[2] }), [confirmed]);
   const leds = useMemo(() => ([confirmed[1] ?? DEFAULTS[1], confirmed[2] ?? DEFAULTS[2]]), [confirmed]);
   const canControl = connection === 'connected' && deviceOnline === true;
+  const canConfigureThreshold = canControl && thresholdLux !== null;
   const value = useMemo<MqttContextValue>(() => ({
     connection, connectionError, commandError, deviceOnline, leds, knownLedIds, pending,
-    canControl, measurement, lastAlert, thresholdLux,
+    canControl, measurement, lastAlert, thresholdLux, thresholdPending,
+    thresholdError, canConfigureThreshold, setAlertThreshold,
     setPower, setColor, adjustBrightness, setAllPower, applyScene, retry,
   }), [connection, connectionError, commandError, deviceOnline, leds, knownLedIds, pending, canControl,
-    measurement, lastAlert, thresholdLux, setPower, setColor, adjustBrightness, setAllPower, applyScene, retry]);
+    measurement, lastAlert, thresholdLux, thresholdPending, thresholdError, canConfigureThreshold,
+    setAlertThreshold, setPower, setColor, adjustBrightness, setAllPower, applyScene, retry]);
   return <MqttContext.Provider value={value}>{children}</MqttContext.Provider>;
 }
 
