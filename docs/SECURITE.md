@@ -71,7 +71,7 @@ Incident : une clé privée a été commitée le 6/11/2026, puis révoquée — 
 |---|---|---|
 | Objet | ESP32 simulé ; clé privée en clair dans `secrets.h` | Clé générée et stockée dans un élément sécurisé (ATECC608, Flash chiffrée + Secure Boot), jamais exportée |
 | Provisionnement | Certificat créé à la main dans la console | Provisionnement automatique en usine (*fleet provisioning*), un certificat unique par objet |
-| Certificats actifs | 2 actifs pour `esp32-01` (dont un à identifier) | Un seul certificat actif par objet, rotation planifiée |
+| Certificats actifs | 1 seul certificat actif dans le compte (`5b5d926b…`, attaché à `esp32-01`, seul utilisé par Wokwi d'après les journaux de connexion) ; `24ec4571…` (fuite) et `a4cc1c34…` (26/11, sans objet mais portant `esp32-01-policy`, inutilisé) révoqués le 15/12/2026 | Un seul certificat actif par objet, rotation planifiée, audit automatique (AWS IoT Device Defender) |
 | Connexion utilisateur | `USER_PASSWORD_AUTH` (mot de passe envoyé chiffré par TLS) | **SRP** (`USER_SRP_AUTH`) : le mot de passe ne quitte pas le téléphone ; MFA |
 | Comptes | Créés par l'administrateur, mot de passe défini en CloudShell | Inscription en libre-service avec vérification de l'e-mail ; écran de changement de mot de passe dans l'app |
 | Attachement de la policy IoT | Manuel, par identité (CloudShell) | Automatique (Lambda déclenchée à la première connexion) |
@@ -168,7 +168,7 @@ En production, la réponse serait la même dans l'ordre (révoquer d'abord), mai
 |---|---|
 | `secrets.h`, `*.key`, `*.pem`, `*.crt` exclus par `.gitignore` | En place |
 | Règle d'équipe : un fichier `*.example.*` ne contient **jamais** de vraie valeur | En place |
-| Un seul certificat actif par objet ; tout certificat inutilisé est révoqué | À finaliser (un certificat créé le 26/11/2026 reste à identifier) |
+| Un seul certificat actif par objet ; tout certificat inutilisé est révoqué | Fait le 15/12/2026 : le certificat `a4cc1c34…` (créé le 26/11, attaché à aucun objet, aucune connexion journalisée) a été désactivé, détaché de `esp32-01-policy` puis révoqué ; il reste un seul certificat actif (`5b5d926b…`) |
 | Scan automatique des secrets (p. ex. gitleaks dans une GitHub Action) sur chaque push et pull request | Proposé |
 
 ### Ce que l'incident a montré
