@@ -2,8 +2,10 @@ import { ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BottomTabInset } from '@/constants/theme';
+import { useMqtt } from '@/mqtt/mqtt-context';
 
 export default function CapteursScreen() {
+  const { measurement, lastAlert, thresholdLux, connection, deviceOnline } = useMqtt();
   const dark = useColorScheme() === 'dark';
   const textColor = dark ? '#F6F7FB' : '#182033';
   const mutedColor = dark ? '#A7B0C1' : '#667085';
@@ -20,14 +22,16 @@ export default function CapteursScreen() {
           <Text style={[styles.description, { color: mutedColor }]}>Mesures et alertes de luminosité</Text>
           <View style={[styles.card, { backgroundColor: cardColor, borderColor }]}>
             <Text style={[styles.label, { color: mutedColor }]}>LUMINOSITÉ AMBIANTE</Text>
-            <Text style={[styles.measure, { color: textColor }]}>— <Text style={styles.unit}>lux</Text></Text>
-            <Text style={[styles.message, { color: mutedColor }]}>En attente des données du capteur Wokwi.</Text>
+            <Text style={[styles.measure, { color: textColor }]}>{measurement ? measurement.lux.toFixed(1) : "—"} <Text style={styles.unit}>lux</Text></Text>
+            <Text style={[styles.message, { color: mutedColor }]}>{!measurement ? "En attente des données du capteur Wokwi." : `Dernière réception : ${new Date(measurement.receivedAt).toLocaleTimeString()}` }</Text>
           </View>
           <View style={[styles.card, { backgroundColor: cardColor, borderColor }]}>
             <Text style={[styles.cardTitle, { color: textColor }]}>Alertes</Text>
-            <Text style={[styles.message, { color: mutedColor }]}>Aucun capteur MQTT connecté pour le moment. Les alertes de seuil seront ajoutées lors de l'intégration AWS.</Text>
+            <Text style={[styles.message, { color: mutedColor }]}>{measurement ? (measurement.alertActive ? "Alerte : luminosité inférieure au seuil." : "Luminosité : aucune alerte active.") : "En attente de la première mesure MQTT."}</Text>
           </View>
-          <Text style={[styles.footer, { color: mutedColor }]}>Cet écran est volontairement sans fausses mesures : les valeurs viendront de l'ESP32.</Text>
+          {thresholdLux !== null ? <Text style={[styles.footer, { color: mutedColor }]}>Seuil confirmé par Wokwi : {thresholdLux} lux.</Text> : null}
+          {lastAlert ? <Text style={[styles.footer, { color: mutedColor }]}>Dernière transition : {lastAlert.active ? 'entrée en alerte' : 'sortie d’alerte'} ({lastAlert.lux} lux).</Text> : null}
+          <Text style={[styles.footer, { color: mutedColor }]}>MQTT : {connection} · ESP32 : {deviceOnline === true ? 'en ligne' : deviceOnline === false ? 'hors ligne' : 'inconnu'}. Les dernières mesures peuvent être anciennes si Wokwi est hors ligne.</Text>
         </View>
       </ScrollView>
     </SafeAreaView>

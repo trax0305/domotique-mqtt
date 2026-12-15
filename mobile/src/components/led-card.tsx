@@ -13,12 +13,15 @@ const COLORS = [
 
 type Props = {
   led: LedState;
+  disabled?: boolean;
+  known?: boolean;
+  pending?: boolean;
   onPowerChange: (id: LedId, on: boolean) => void;
   onColorChange: (id: LedId, color: string) => void;
   onBrightnessChange: (id: LedId, change: number) => void;
 };
 
-export function LedCard({ led, onPowerChange, onColorChange, onBrightnessChange }: Props) {
+export function LedCard({ led, disabled = false, known = true, pending = false, onPowerChange, onColorChange, onBrightnessChange }: Props) {
   const dark = useColorScheme() === 'dark';
   const palette = {
     surface: dark ? '#1B2030' : '#FFFFFF',
@@ -43,6 +46,7 @@ export function LedCard({ led, onPowerChange, onColorChange, onBrightnessChange 
         <Switch
           accessibilityLabel={`${led.on ? 'Éteindre' : 'Allumer'} ${led.name}`}
           value={led.on}
+          disabled={disabled || pending}
           onValueChange={(value) => onPowerChange(led.id, value)}
           trackColor={{ false: dark ? '#474E60' : '#D7DCE6', true: '#A99BFF' }}
           thumbColor={led.on ? '#6752DD' : '#F6F7FB'}
@@ -52,7 +56,7 @@ export function LedCard({ led, onPowerChange, onColorChange, onBrightnessChange 
       <View style={[styles.statusBar, { backgroundColor: palette.subtle }]}>
         <View style={[styles.statusDot, { backgroundColor: led.on ? '#35C68B' : palette.secondary }]} />
         <Text style={[styles.statusText, { color: palette.secondary }]}>
-          {led.on ? 'Allumée' : 'Éteinte'} · {led.color.toUpperCase()}
+          {!known ? 'État réel non reçu' : pending ? 'Commande en attente de confirmation…' : `${led.on ? 'Allumée' : 'Éteinte'} · ${led.color.toUpperCase()}`}
         </Text>
       </View>
 
@@ -63,6 +67,7 @@ export function LedCard({ led, onPowerChange, onColorChange, onBrightnessChange 
           return (
             <Pressable
               key={option.hex}
+              disabled={disabled || pending}
               onPress={() => onColorChange(led.id, option.hex)}
               accessibilityRole="button"
               accessibilityLabel={`${led.name} : ${option.name}`}
@@ -88,7 +93,7 @@ export function LedCard({ led, onPowerChange, onColorChange, onBrightnessChange 
       <View style={styles.brightnessControls}>
         <Pressable
           onPress={() => onBrightnessChange(led.id, -10)}
-          disabled={led.brightness === 0}
+          disabled={disabled || pending || led.brightness === 0}
           accessibilityRole="button"
           accessibilityLabel={`Diminuer la luminosité de ${led.name}`}
           style={({ pressed }) => [styles.stepButton, { backgroundColor: palette.subtle }, pressed && styles.pressed, led.brightness === 0 && styles.disabled]}>
@@ -97,7 +102,7 @@ export function LedCard({ led, onPowerChange, onColorChange, onBrightnessChange 
         <Text style={[styles.stepHint, { color: palette.secondary }]}>Réglage par 10 %</Text>
         <Pressable
           onPress={() => onBrightnessChange(led.id, 10)}
-          disabled={led.brightness === 100}
+          disabled={disabled || pending || led.brightness === 100}
           accessibilityRole="button"
           accessibilityLabel={`Augmenter la luminosité de ${led.name}`}
           style={({ pressed }) => [styles.stepButton, { backgroundColor: palette.subtle }, pressed && styles.pressed, led.brightness === 100 && styles.disabled]}>

@@ -2,13 +2,18 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { LedCard } from '@/components/led-card';
+import { AwsSessionCard } from '@/components/aws-session-card';
 import { BottomTabInset } from '@/constants/theme';
-import { useDemoLeds } from '@/hooks/use-demo-leds';
+import { useMqtt } from '@/mqtt/mqtt-context';
 
 export default function HomeScreen() {
   const dark = useColorScheme() === 'dark';
-  const { leds, setPower, setColor, adjustBrightness, setAllPower } = useDemoLeds();
-  const activeCount = leds.filter((led) => led.on).length;
+  const mqtt = useMqtt();
+  const { leds, setPower, setColor, adjustBrightness, setAllPower, knownLedIds, pending } = mqtt;
+  const activeCount = leds.filter((led) => knownLedIds[led.id] && led.on).length;
+  const knownCount = leds.filter((led) => knownLedIds[led.id]).length;
+  const connected = mqtt.connection === 'connected';
+  const operational = mqtt.canControl;
   const palette = {
     background: dark ? '#101521' : '#F6F8FC',
     text: dark ? '#F6F7FB' : '#182033',
@@ -32,14 +37,14 @@ export default function HomeScreen() {
             </View>
             <View style={[styles.demoBadge, { backgroundColor: palette.surface, borderColor: palette.border }]}>
               <View style={styles.demoDot} />
-              <Text style={[styles.demoBadgeText, { color: palette.secondary }]}>DÉMO</Text>
+              <Text style={[styles.demoBadgeText, { color: palette.secondary }]}>{connected ? (mqtt.deviceOnline === true ? "MQTT CONNECTÉ" : "OBJET HORS LIGNE") : "MQTT EN ATTENTE"}</Text>
             </View>
           </View>
 
           <View style={styles.summary}>
             <View>
-              <Text style={styles.summaryLabel}>LUMIÈRES ALLUMÉES</Text>
-              <Text style={styles.summaryNumber}>{activeCount}<Text style={styles.summaryDenominator}> / {leds.length}</Text></Text>
+              <Text style={styles.summaryLabel}>LUMIÈRES ALLUMÉES CONFIRMÉES</Text>
+              <Text style={styles.summaryNumber}>{activeCount}<Text style={styles.summaryDenominator}> / {knownCount} état(s) connu(s)</Text></Text>
             </View>
             <View style={styles.summaryIconWrap}>
               <Text style={styles.summaryIcon}>✦</Text>
@@ -58,6 +63,7 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityLabel="Allumer toutes les LED"
               onPress={() => setAllPower(true)}
+              disabled={!operational || knownCount !== 2 || Object.keys(pending).length > 0}
               style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
               <Text style={styles.primaryButtonText}>Tout allumer</Text>
             </Pressable>
@@ -65,6 +71,7 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityLabel="Éteindre toutes les LED"
               onPress={() => setAllPower(false)}
+              disabled={!operational || knownCount !== 2 || Object.keys(pending).length > 0}
               style={({ pressed }) => [styles.secondaryButton, { backgroundColor: palette.surface, borderColor: palette.border }, pressed && styles.pressed]}>
               <Text style={[styles.secondaryButtonText, { color: palette.text }]}>Tout éteindre</Text>
             </Pressable>
@@ -74,17 +81,26 @@ export default function HomeScreen() {
             <LedCard
               key={led.id}
               led={led}
+              known={!!knownLedIds[led.id]}
+              disabled={!operational || !knownLedIds[led.id]}
+              pending={!!pending[led.id]}
               onPowerChange={setPower}
               onColorChange={setColor}
               onBrightnessChange={adjustBrightness}
             />
           ))}
 
+          <AwsSessionCard />
+
           <View style={[styles.notice, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <Text style={[styles.noticeTitle, { color: palette.text }]}>Mode démonstration</Text>
-            <Text style={[styles.noticeText, { color: palette.secondary }]}>
-              Les commandes modifient uniquement l'état local de l'application. Aucune commande n'est encore envoyée à AWS ou à Wokwi. Les valeurs sont réinitialisées au redémarrage.
-            </Text>
+            <Text style={[styles.noticeTitle, { color: palette.text }]}>Communication MQTT — AWS IoT Core</Text>
+            <Text style={[styles.noticeText, { color: palette.secondary }]}>Statut : {mqtt.connection} · ESP32 : {mqtt.deviceOnline === null ? 'inconnu' : mqtt.deviceOnline ? 'en ligne (dernier message)' : 'hors ligne'}</Text>
+            <Text style={[styles.noticeText, { color: palette.secondary }]}>Les boutons ne sont actifs qu’après la connexion et la réception des états réels /state. Les messages retenus ne garantissent pas la présence actuelle de Wokwi.</Text>
+            {mqtt.connectionError ? <Text style={[styles.noticeText, { color: '#D46A57' }]}>{mqtt.connectionError}</Text> : null}
+            {mqtt.commandError ? <Text style={[styles.noticeText, { color: '#D46A57' }]}>{mqtt.commandError}</Text> : null}
+            <Pressable onPress={mqtt.retry} accessibilityRole="button" style={styles.retryButton}>
+              <Text style={styles.retryText}>Réessayer MQTT</Text>
+            </Pressable>
           </View>
         </View>
       </ScrollView>
@@ -123,4 +139,6 @@ const styles = StyleSheet.create({
   notice: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 7, marginTop: 2 },
   noticeTitle: { fontSize: 14, fontWeight: '800' },
   noticeText: { fontSize: 12, lineHeight: 19 },
+  retryButton: { backgroundColor: "#5748B5", alignSelf: "flex-start", borderRadius: 9, paddingVertical: 9, paddingHorizontal: 13 },
+  retryText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
 });
