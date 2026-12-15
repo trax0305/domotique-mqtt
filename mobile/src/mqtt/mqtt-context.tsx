@@ -6,6 +6,7 @@ import { useAuth } from '@/auth/auth-context';
 import { cognitoConfig, getTemporaryAwsCredentials } from '@/services/cognito-auth';
 import { createSignedIotUrl } from '@/services/aws-iot-signing';
 import type { LedId, LedState } from '@/types/lighting';
+import type { SceneLights } from '@/scenes/scenes';
 
 const ROOT = 'domotique/v1/esp32-01';
 const TOPICS = [
@@ -28,6 +29,7 @@ export type LightAlert = { active: boolean; lux: number; thresholdLux: number };
 
 type LedPayload = { requestId?: string; on: boolean; color: string; brightness: number };
 type PendingById = Partial<Record<LedId, string>>;
+type SceneWaiter = { requestId: string; resolve: () => void; reject: (error: Error) => void };
 
 type MqttContextValue = {
   connection: Connection;
@@ -45,6 +47,7 @@ type MqttContextValue = {
   setColor: (id: LedId, color: string) => void;
   adjustBrightness: (id: LedId, delta: number) => void;
   setAllPower: (on: boolean) => void;
+  applyScene: (lights: SceneLights) => Promise<void>;
   retry: () => void;
 };
 
@@ -83,6 +86,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingById>({});
   const pendingRef = useRef<PendingById>({});
   const timeoutsRef = useRef<Partial<Record<LedId, ReturnType<typeof setTimeout>>>>({});
+  const sceneWaitersRef = useRef<Partial<Record<LedId, SceneWaiter>>>({});
   const [measurement, setMeasurement] = useState<LightMeasurement | null>(null);
   const [lastAlert, setLastAlert] = useState<LightAlert | null>(null);
   const [thresholdLux, setThresholdLux] = useState<number | null>(null);
@@ -102,14 +106,26 @@ export function MqttProvider({ children }: { children: ReactNode }) {
     return () => subscription.remove();
   }, []);
 
+  const settleSceneWaiter = useCallback((id: LedId, requestId: string, error?: Error) => {
+    const waiter = sceneWaitersRef.current[id];
+    if (!waiter || waiter.requestId !== requestId) return;
+    delete sceneWaitersRef.current[id];
+    if (error) waiter.reject(error);
+    else waiter.resolve();
+  }, []);
+
   const clearPending = useCallback(() => {
     ([1, 2] as LedId[]).forEach((id) => {
       if (timeoutsRef.current[id]) clearTimeout(timeoutsRef.current[id]);
     });
     timeoutsRef.current = {};
+    for (const id of [1, 2] as LedId[]) {
+      const waiter = sceneWaitersRef.current[id];
+      if (waiter) settleSceneWaiter(id, waiter.requestId, new Error('Connexion MQTT interrompue.'));
+    }
     pendingRef.current = {};
     setPending({});
-  }, []);
+  }, [settleSceneWaiter]);
 
   const processMessage = useCallback((topic: string, value: string) => {
     const data = asObject(value);
@@ -134,6 +150,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
         pendingRef.current = changed;
         setPending(changed);
         setCommandError(null);
+        settleSceneWaiter(id, state.requestId);
       }
       return;
     }
@@ -150,7 +167,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
     if (topic === `${ROOT}/config/state` && typeof data.alertThresholdLux === 'number') {
       setThresholdLux(data.alertThresholdLux);
     }
-  }, []);
+  }, [settleSceneWaiter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -247,25 +264,21 @@ export function MqttProvider({ children }: { children: ReactNode }) {
       if (currentClient) currentClient.end(true);
       clientRef.current = null;
       deviceOnlineRef.current = null;
-      ([1, 2] as LedId[]).forEach((id) => {
-        if (timeoutsRef.current[id]) clearTimeout(timeoutsRef.current[id]);
-      });
-      timeoutsRef.current = {};
-      pendingRef.current = {};
+      clearPending();
       setDeviceOnline(null);
     };
   }, [session?.identityId, appActive, retryCount, getIdToken, processMessage, clearPending]);
 
-  const send = useCallback((id: LedId, changes: Partial<LedPayload>) => {
+  const send = useCallback((id: LedId, changes: Partial<LedPayload>): string | null => {
     const client = clientRef.current;
     const previous = confirmedRef.current[id];
     if (!client?.connected || deviceOnlineRef.current !== true || !previous) {
       setCommandError(`LED ${id} indisponible : attendre MQTT, Wokwi et un état /state confirmé.`);
-      return;
+      return null;
     }
     if (pendingRef.current[id]) {
       setCommandError(`LED ${id} : attendre la confirmation de la commande précédente.`);
-      return;
+      return null;
     }
     const requestId = `cmd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
     const payload: LedPayload = {
@@ -285,6 +298,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
       pendingRef.current = next;
       setPending(next);
       setCommandError(`LED ${id} : aucune confirmation /state reçue sous 10 secondes.`);
+      settleSceneWaiter(id, requestId, new Error(`LED ${id} : confirmation /state non reçue sous 10 secondes.`));
     }, 10000);
     try {
       client.publish(`${ROOT}/led/${id}/set`, JSON.stringify(payload), { qos: 1, retain: false }, (error) => {
@@ -295,6 +309,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
           pendingRef.current = next;
           setPending(next);
           setCommandError(`LED ${id} : publication MQTT non confirmée par le broker.`);
+          settleSceneWaiter(id, requestId, new Error(`LED ${id} : publication MQTT refusée.`));
         }
       });
     } catch {
@@ -304,11 +319,13 @@ export function MqttProvider({ children }: { children: ReactNode }) {
       pendingRef.current = next;
       setPending(next);
       setCommandError(`LED ${id} : impossible de publier la commande.`);
+      return null;
     }
-  }, []);
+    return requestId;
+  }, [settleSceneWaiter]);
 
-  const setPower = useCallback((id: LedId, on: boolean) => send(id, { on }), [send]);
-  const setColor = useCallback((id: LedId, color: string) => send(id, { color, on: true }), [send]);
+  const setPower = useCallback((id: LedId, on: boolean) => { send(id, { on }); }, [send]);
+  const setColor = useCallback((id: LedId, color: string) => { send(id, { color, on: true }); }, [send]);
   const adjustBrightness = useCallback((id: LedId, delta: number) => {
     const current = confirmedRef.current[id];
     if (current) send(id, { brightness: Math.min(100, Math.max(0, current.brightness + delta)) });
@@ -316,6 +333,40 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const setAllPower = useCallback((on: boolean) => {
     send(1, { on });
     send(2, { on });
+  }, [send]);
+
+  // Un scénario envoie une commande par LED et attend les DEUX confirmations /state.
+  // En cas d'échec partiel, on ne prétend pas avoir appliqué le scénario et on ne fait
+  // pas de rollback automatique (l'autre LED a pu être réellement modifiée).
+  const applyScene = useCallback(async (lights: SceneLights): Promise<void> => {
+    if (!clientRef.current?.connected || deviceOnlineRef.current !== true ||
+        !confirmedRef.current[1] || !confirmedRef.current[2]) {
+      throw new Error('MQTT ou Wokwi indisponible, ou états des LED inconnus.');
+    }
+    if (pendingRef.current[1] || pendingRef.current[2]) {
+      throw new Error('Une commande LED est déjà en attente de confirmation.');
+    }
+    for (const id of [1, 2] as LedId[]) {
+      const light = lights[id];
+      if (!light || typeof light.on !== 'boolean' || !/^#[0-9A-Fa-f]{6}$/.test(light.color) ||
+          !Number.isInteger(light.brightness) || light.brightness < 0 || light.brightness > 100) {
+        throw new Error(`Configuration invalide pour LED ${id}.`);
+      }
+    }
+    const waitForConfirmation = (id: LedId) => new Promise<void>((resolve, reject) => {
+      const requestId = send(id, lights[id]);
+      if (!requestId) {
+        reject(new Error(`Impossible d'envoyer la commande LED ${id}.`));
+        return;
+      }
+      sceneWaitersRef.current[id] = { requestId, resolve, reject };
+    });
+    const outcomes = await Promise.allSettled([waitForConfirmation(1), waitForConfirmation(2)]);
+    const failed = outcomes.flatMap((outcome, index) =>
+      outcome.status === 'rejected' ? [`LED ${index + 1}`] : []);
+    if (failed.length > 0) {
+      throw new Error(`Confirmation manquante pour ${failed.join(' et ')}. Certaines LED ont pu changer : vérifier leur état réel.`);
+    }
   }, [send]);
   const retry = useCallback(() => setRetryCount((count) => count + 1), []);
 
@@ -325,9 +376,9 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const value = useMemo<MqttContextValue>(() => ({
     connection, connectionError, commandError, deviceOnline, leds, knownLedIds, pending,
     canControl, measurement, lastAlert, thresholdLux,
-    setPower, setColor, adjustBrightness, setAllPower, retry,
+    setPower, setColor, adjustBrightness, setAllPower, applyScene, retry,
   }), [connection, connectionError, commandError, deviceOnline, leds, knownLedIds, pending, canControl,
-    measurement, lastAlert, thresholdLux, setPower, setColor, adjustBrightness, setAllPower, retry]);
+    measurement, lastAlert, thresholdLux, setPower, setColor, adjustBrightness, setAllPower, applyScene, retry]);
   return <MqttContext.Provider value={value}>{children}</MqttContext.Provider>;
 }
 

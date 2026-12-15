@@ -22,6 +22,9 @@ export default function AppTabs() {
           <TabTrigger name="home" href="/" asChild>
             <TabButton>Éclairage</TabButton>
           </TabTrigger>
+          <TabTrigger name="scenes" href="/scenes" asChild>
+            <TabButton>Scénarios</TabButton>
+          </TabTrigger>
           <TabTrigger name="explore" href="/explore" asChild>
             <TabButton>Capteurs</TabButton>
           </TabTrigger>
