@@ -7,6 +7,7 @@ import AppTabs from '@/components/app-tabs';
 import { AuthProvider, useAuth } from '@/auth/auth-context';
 import { CognitoLogin } from '@/components/cognito-login';
 import { MqttProvider } from '@/mqtt/mqtt-context';
+import { AutomationProvider } from '@/automation/automation-context';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -17,7 +18,9 @@ function AuthenticatedLayout() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <View style={{ flex: 1 }}>
         <MqttProvider>
-          <AppTabs />
+          <AutomationProvider>
+            <AppTabs />
+          </AutomationProvider>
         </MqttProvider>
         <Modal visible={!session} animationType="none" presentationStyle="fullScreen" onRequestClose={() => {}}>
           <CognitoLogin />

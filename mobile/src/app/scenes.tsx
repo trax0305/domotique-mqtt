@@ -6,6 +6,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/auth-context';
+import { useAutomation } from '@/automation/automation-context';
+import { AutomationCard } from '@/components/automation-card';
 import { BottomTabInset } from '@/constants/theme';
 import { useMqtt } from '@/mqtt/mqtt-context';
 import {
@@ -35,6 +37,7 @@ export default function ScenariosScreen() {
   };
   const { session } = useAuth();
   const mqtt = useMqtt();
+  const automation = useAutomation();
   const identityId = session?.identityId;
   const [customScenes, setCustomScenes] = useState<LightingScene[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,7 +49,7 @@ export default function ScenariosScreen() {
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const available = mqtt.canControl && !!mqtt.knownLedIds[1] && !!mqtt.knownLedIds[2] &&
-    !mqtt.pending[1] && !mqtt.pending[2] && !applying;
+    !mqtt.pending[1] && !mqtt.pending[2] && !applying && !automation.running;
   const allScenes = useMemo(() => [...PRESET_SCENES, ...customScenes], [customScenes]);
   const activeScene = mqtt.canControl && mqtt.knownLedIds[1] && mqtt.knownLedIds[2] &&
     !mqtt.pending[1] && !mqtt.pending[2]
@@ -137,6 +140,7 @@ export default function ScenariosScreen() {
       const updated = customScenes.filter((item) => item.id !== id);
       await saveCustomScenes(identityId, updated);
       setCustomScenes(updated);
+      await automation.onSceneDeleted(id);
       setConfirmDelete(null);
       setNotice({ kind: 'success', text: 'Scénario personnel supprimé.' });
     } catch {
@@ -230,6 +234,8 @@ export default function ScenariosScreen() {
           {notice && <View style={[styles.notice, { borderColor: notice.kind === 'error' ? '#D46A57' : '#2FBE84' }]}>
             <Text style={{ color: notice.kind === 'error' ? '#D46A57' : palette.text }}>{notice.text}</Text>
           </View>}
+          <AutomationCard scenes={allScenes} />
+
           <Text style={[styles.section, { color: palette.text }]}>Ambiances prédéfinies</Text>
           {PRESET_SCENES.map((scene) => renderScene(scene, false))}
 

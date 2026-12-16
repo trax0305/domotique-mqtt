@@ -28,6 +28,7 @@ export type LightMeasurement = { lux: number; alertActive: boolean; receivedAt: 
 export type LightAlert = { active: boolean; lux: number; thresholdLux: number; receivedAt: number };
 
 type LedPayload = { requestId?: string; on: boolean; color: string; brightness: number };
+type CommandOrigin = 'manual' | 'automation';
 type PendingById = Partial<Record<LedId, string>>;
 type SceneWaiter = { requestId: string; resolve: () => void; reject: (error: Error) => void };
 type PendingThreshold = { value: number; timer: ReturnType<typeof setTimeout> | null };
@@ -40,6 +41,7 @@ type MqttContextValue = {
   leds: LedState[];
   knownLedIds: Partial<Record<LedId, boolean>>;
   pending: PendingById;
+  manualCommandVersion: number;
   canControl: boolean;
   measurement: LightMeasurement | null;
   lastAlert: LightAlert | null;
@@ -52,7 +54,7 @@ type MqttContextValue = {
   setColor: (id: LedId, color: string) => void;
   adjustBrightness: (id: LedId, delta: number) => void;
   setAllPower: (on: boolean) => void;
-  applyScene: (lights: SceneLights) => Promise<void>;
+  applyScene: (lights: SceneLights, origin?: CommandOrigin) => Promise<void>;
   retry: () => void;
 };
 
@@ -89,6 +91,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const [confirmed, setConfirmed] = useState<Partial<Record<LedId, LedState>>>({});
   const confirmedRef = useRef<Partial<Record<LedId, LedState>>>({});
   const [pending, setPending] = useState<PendingById>({});
+  const [manualCommandVersion, setManualCommandVersion] = useState(0);
   const pendingRef = useRef<PendingById>({});
   const timeoutsRef = useRef<Partial<Record<LedId, ReturnType<typeof setTimeout>>>>({});
   const sceneWaitersRef = useRef<Partial<Record<LedId, SceneWaiter>>>({});
@@ -341,7 +344,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
     }
   }, [thresholdLux, clearThresholdPending]);
 
-  const send = useCallback((id: LedId, changes: Partial<LedPayload>): string | null => {
+  const send = useCallback((id: LedId, changes: Partial<LedPayload>, origin: CommandOrigin = 'manual'): string | null => {
     const client = clientRef.current;
     const previous = confirmedRef.current[id];
     if (!client?.connected || deviceOnlineRef.current !== true || !previous) {
@@ -359,6 +362,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
       color: changes.color ?? previous.color,
       brightness: changes.brightness ?? previous.brightness,
     };
+    if (origin === 'manual') setManualCommandVersion((version) => version + 1);
     const changed = { ...pendingRef.current, [id]: requestId };
     pendingRef.current = changed;
     setPending(changed);
@@ -410,7 +414,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   // Un scénario envoie une commande par LED et attend les DEUX confirmations /state.
   // En cas d'échec partiel, on ne prétend pas avoir appliqué le scénario et on ne fait
   // pas de rollback automatique (l'autre LED a pu être réellement modifiée).
-  const applyScene = useCallback(async (lights: SceneLights): Promise<void> => {
+  const applyScene = useCallback(async (lights: SceneLights, origin: CommandOrigin = 'manual'): Promise<void> => {
     if (!clientRef.current?.connected || deviceOnlineRef.current !== true ||
         !confirmedRef.current[1] || !confirmedRef.current[2]) {
       throw new Error('MQTT ou Wokwi indisponible, ou états des LED inconnus.');
@@ -426,7 +430,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
       }
     }
     const waitForConfirmation = (id: LedId) => new Promise<void>((resolve, reject) => {
-      const requestId = send(id, lights[id]);
+      const requestId = send(id, lights[id], origin);
       if (!requestId) {
         reject(new Error(`Impossible d'envoyer la commande LED ${id}.`));
         return;
@@ -447,7 +451,7 @@ export function MqttProvider({ children }: { children: ReactNode }) {
   const canControl = connection === 'connected' && deviceOnline === true;
   const canConfigureThreshold = canControl && thresholdLux !== null;
   const value = useMemo<MqttContextValue>(() => ({
-    connection, connectionError, commandError, deviceOnline, leds, knownLedIds, pending,
+    connection, connectionError, commandError, deviceOnline, leds, knownLedIds, pending, manualCommandVersion,
     canControl, measurement, lastAlert, thresholdLux, thresholdPending,
     thresholdError, canConfigureThreshold, setAlertThreshold,
     setPower, setColor, adjustBrightness, setAllPower, applyScene, retry,
