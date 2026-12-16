@@ -28,6 +28,9 @@ export default function AppTabs() {
           <TabTrigger name="explore" href="/explore" asChild>
             <TabButton>Capteurs</TabButton>
           </TabTrigger>
+          <TabTrigger name="history" href="/history" asChild>
+            <TabButton>Historique</TabButton>
+          </TabTrigger>
         </CustomTabList>
       </TabList>
     </Tabs>
