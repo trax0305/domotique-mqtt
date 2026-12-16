@@ -17,7 +17,11 @@ Chaque acteur a sa propre identité, son propre moyen d'authentification et ses 
 
 Services internes d'AWS : la règle IoT `domotique_luminosite_influx` appelle la Lambda grâce à une autorisation basée sur la ressource (ajoutée par la console) ; AWS IoT écrit ses journaux avec le rôle `iot-logs-cloudwatch`.
 
-**App ≠ device** — preuve : dans les journaux du broker, `esp32-01` et `domotique-mobile-mxokfnd2-…` se connectent séparément, chacun avec `status = Success`, et s'abonnent à des topics différents (capture `5-logs-broker-esp32-et-app.png`).
+**App ≠ device** — preuve : dans les journaux du broker, `esp32-01` et `domotique-mobile-mxokfnd2-…` se connectent séparément, chacun avec `status = Success`, et s'abonnent à des topics différents.
+
+![Journaux du broker AWS IoT : connexions et abonnements distincts de l'ESP32 et de l'application](preuves/logs-broker-esp32-et-app.png)
+
+*Figure 1 — CloudWatch Logs Insights, groupe `AWSIotLogsV2` : `esp32-01` s'abonne aux topics `/set`, l'application `domotique-mobile-…` aux topics d'état.*
 
 ## 2. Le transport
 
@@ -100,6 +104,10 @@ Incident : une clé privée a été commitée le 6/11/2026, puis révoquée — 
 | 5.11 Suppression des données utilisateur | ⚠️ Possible par l'administrateur (suppression du compte Cognito ; données InfluxDB effacées après 30 jours) ; pas encore depuis l'app |
 | 5.13 Validation des entrées | ✅ L'ESP32 rejette un JSON invalide ou un `requestId` manquant ; la Lambda ignore une mesure mal formée |
 
+![Message LWT offline reçu après l'arrêt de la simulation](preuves/lwt-offline.png)
+
+*Figure 2 — Disposition 5.9 : simulation arrêtée à 10:00:00, le broker publie le LWT `{"online": false}` à 10:02:06.*
+
 ### RGPD
 
 | Point | Situation |
@@ -113,7 +121,11 @@ Incident : une clé privée a été commitée le 6/11/2026, puis révoquée — 
 
 ## 7. Coûts
 
-Budget AWS « zéro dépense » actif (`domotique-zero-depense`), dépenses réelles : **0,00 $** au 15/12/2026. Toute l'infrastructure reste dans l'offre gratuite (capture `4-budget-zero-depense-0-dollar.png`).
+Budget AWS « zéro dépense » actif (`domotique-zero-depense`), dépenses réelles : **0,00 $** au 15/12/2026. Toute l'infrastructure reste dans l'offre gratuite.
+
+![Budget AWS zéro dépense, état sain, 0,00 $](preuves/budget-zero-depense.png)
+
+*Figure 3 — AWS Budgets : budget `domotique-zero-depense` à l'état « Sain », montant réel 0,00 $.*
 
 ## Incident : clé privée de l'ESP32 publiée dans Git
 
@@ -159,6 +171,10 @@ En production, la réponse serait la même dans l'ordre (révoquer d'abord), mai
 ### Preuves
 
 - Capture AWS IoT Core → Certificats → détails : ID `24ec4571198ccc409f7cd4a5f460e3f1219e1421bfa8fef695428f8993494adc`, statut **Révoqué**. Cet ID est identique à l'empreinte SHA-256 calculée depuis le certificat présent dans l'historique Git : c'est bien le certificat exposé qui est révoqué.
+
+  ![Certificat exposé, statut Révoqué](preuves/certificat-fuite-revoque.png)
+
+  *Figure 4 — AWS IoT Core → Certificats : le certificat publié dans Git est révoqué.*
 - Capture AWS IoT Core → Sécurité → Certificats : certificat créé le 06/11/2026 **Révoqué**, nouveau certificat du 12/12/2026 **Actif**.
 - Journal série Wokwi après la révocation : `MQTT AWS... connecté` avec le nouveau certificat.
 

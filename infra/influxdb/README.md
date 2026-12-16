@@ -23,6 +23,8 @@ Pourquoi une Lambda plutôt qu'une action directe :
 | Organisation | `projet-domotique` |
 | Bucket | `domotique` (rétention 30 jours) |
 | Token | `lambda-aws-iot-write-domotique` : **écriture seule** sur `domotique` ; stocké uniquement dans les variables d'environnement de la Lambda, jamais dans Git |
+| Token de lecture | `lambda-history-read-domotique` : **lecture seule** sur `domotique` ; uniquement dans les variables d'environnement de la Lambda `domotique-history-reader` |
+| Mapping InfluxQL (DBRP) | base `domotique`, politique `autogen` (par défaut) → bucket `domotique` ; créé le 16/12/2026 avec un token temporaire supprimé ensuite. Sans lui, InfluxQL répond `database not found`. |
 
 ## Schéma des données
 
@@ -63,6 +65,10 @@ SELECT * FROM luminosite WHERE time >= now() - interval '15 minutes'
 Résultat attendu : une ligne toutes les 5 s environ pendant que la simulation Wokwi tourne.
 
 Validé le 2026-12-12 : mesures Wokwi reçues dans InfluxDB (dont `lux=38, alertActive=true`), types conformes au tableau ci-dessus.
+
+## Lecture par l'application
+
+API `domotique-history-reader` (Lambda Function URL, auth `AWS_IAM`) : voir [docs/HISTORIQUE_API.md](../../docs/HISTORIQUE_API.md).
 
 ## Points restants
 - La rétention de 30 jours est celle de l'offre gratuite : exporter (CSV) les données utiles avant la démonstration si elles datent de plus d'un mois.
