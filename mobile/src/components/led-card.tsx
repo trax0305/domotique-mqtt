@@ -2,13 +2,14 @@ import { Pressable, StyleSheet, Switch, Text, View, useColorScheme } from 'react
 
 import type { LedId, LedState } from '@/types/lighting';
 
+// `swatch` : teinte affichée dans l'interface ; `send` : valeur RGB envoyée à l'ESP32.
 const COLORS = [
-  { name: 'Rouge', hex: '#FF5555' },
-  { name: 'Orange', hex: '#FFB44D' },
-  { name: 'Vert', hex: '#45D6A0' },
-  { name: 'Bleu', hex: '#4B9CFF' },
-  { name: 'Violet', hex: '#8267FF' },
-  { name: 'Blanc', hex: '#FFFFFF' },
+  { name: 'Rouge', swatch: '#FF5555', send: '#FF0000' },
+  { name: 'Orange', swatch: '#FFB44D', send: '#FF6000' },
+  { name: 'Vert', swatch: '#45D6A0', send: '#00FF00' },
+  { name: 'Bleu', swatch: '#4B9CFF', send: '#0000FF' },
+  { name: 'Violet', swatch: '#8267FF', send: '#A000FF' },
+  { name: 'Blanc', swatch: '#FFFFFF', send: '#FFFFFF' },
 ] as const;
 
 type Props = {
@@ -23,6 +24,11 @@ type Props = {
 
 export function LedCard({ led, disabled = false, known = true, pending = false, onPowerChange, onColorChange, onBrightnessChange }: Props) {
   const dark = useColorScheme() === 'dark';
+  const actualColor = led.color.toUpperCase();
+  // Les couleurs inconnues (ex. scénario personnalisé) s'affichent telles quelles.
+  const displayColor = COLORS.find((option) =>
+    actualColor === option.send || actualColor === option.swatch,
+  )?.swatch ?? led.color;
   const palette = {
     surface: dark ? '#1B2030' : '#FFFFFF',
     border: dark ? '#32384D' : '#E5E9F2',
@@ -35,7 +41,7 @@ export function LedCard({ led, disabled = false, known = true, pending = false, 
     <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
       <View style={styles.header}>
         <View style={styles.headerLabel}>
-          <View style={[styles.bulb, { backgroundColor: led.on ? led.color : palette.subtle }]}>
+          <View style={[styles.bulb, { backgroundColor: led.on ? displayColor : palette.subtle }]}>
             <Text style={[styles.bulbSymbol, { color: led.on ? '#171924' : palette.secondary }]}>✦</Text>
           </View>
           <View>
@@ -63,12 +69,12 @@ export function LedCard({ led, disabled = false, known = true, pending = false, 
       <Text style={[styles.controlTitle, { color: palette.text }]}>Couleur</Text>
       <View style={styles.colors}>
         {COLORS.map((option) => {
-          const selected = led.color.toUpperCase() === option.hex.toUpperCase();
+          const selected = actualColor === option.send || actualColor === option.swatch;
           return (
             <Pressable
-              key={option.hex}
+              key={option.name}
               disabled={disabled || pending}
-              onPress={() => onColorChange(led.id, option.hex)}
+              onPress={() => onColorChange(led.id, option.send)}
               accessibilityRole="button"
               accessibilityLabel={`${led.name} : ${option.name}`}
               accessibilityState={{ selected }}
@@ -77,7 +83,7 @@ export function LedCard({ led, disabled = false, known = true, pending = false, 
                 selected && { borderColor: dark ? '#F6F7FB' : '#49536C' },
                 pressed && styles.pressed,
               ]}>
-              <View style={[styles.swatch, { backgroundColor: option.hex }]} />
+              <View style={[styles.swatch, { backgroundColor: option.swatch }]} />
             </Pressable>
           );
         })}
@@ -88,7 +94,7 @@ export function LedCard({ led, disabled = false, known = true, pending = false, 
         <Text style={[styles.brightnessValue, { color: palette.text }]}>{led.brightness} %</Text>
       </View>
       <View style={[styles.progressTrack, { backgroundColor: palette.subtle }]}>
-        <View style={[styles.progressFill, { width: `${led.brightness}%`, backgroundColor: led.color }]} />
+        <View style={[styles.progressFill, { width: `${led.brightness}%`, backgroundColor: displayColor }]} />
       </View>
       <View style={styles.brightnessControls}>
         <Pressable
