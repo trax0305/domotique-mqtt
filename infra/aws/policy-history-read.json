@@ -1,0 +1,19 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LireHistoriqueViaFunctionUrl",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunctionUrl",
+      "Resource": "arn:aws:lambda:eu-west-1:712666834276:function:domotique-history-reader",
+      "Condition": { "StringEquals": { "lambda:FunctionUrlAuthType": "AWS_IAM" } }
+    },
+    {
+      "Sid": "InvocationUniquementParLaFunctionUrl",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:eu-west-1:712666834276:function:domotique-history-reader",
+      "Condition": { "Bool": { "lambda:InvokedViaFunctionUrl": "true" } }
+    }
+  ]
+}
